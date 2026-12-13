@@ -1,4 +1,4 @@
-// Ignition + sustained-inflow sniper for the pump.fun 6h paper sprint
+// Sustained-inflow pyramid sniper for the pump.fun 6h paper sprint
 // (agent-fun/replay/v2).
 //
 // Design, from the dev window's own data (1,222 coins, 24 h of chain events)
@@ -12,41 +12,45 @@
 //     the average trade loses 6.3%), buying the dip is negative EV (coins
 //     that pumped >= 1.8x then retraced 30% keep bleeding to 0.80x the dip),
 //     and holding is worst of all (median -62% to the end of the window).
-//   - The money is in the completions, and it is won by pyramiding, not by
-//     picking. Every completed coin closes at 14.70x its creation price
-//     (the curve completes at 85 SOL of real reserves), but most complete
-//     within 7 trades of creation — untradable — and only a handful grind
-//     there over hundreds of slots. The dev leaderboard's top entries
-//     (+104.8, +69.6, +43.7 SOL on 10 SOL of capital) are all pyramid
-//     bots: small first entries, adds as the price steps up and the real
-//     reserves grow (each add capped at 1% of reserves, so size compounds
-//     with the curve), a trailing stop as the only exit. Losers stay at the
-//     small initial stake; a winner that rides to completion pays for
-//     dozens of them. The wide pyramid measured here (0.3 SOL adds, -40%
-//     stop, 5,000-slot hold) lost -9.9 SOL, so this bot pyramids modestly
-//     and banks in stages instead (see below).
-//   - The entry that feeds the pyramid is sustained inflow with a broad
-//     buyer base: a coin whose last 100 trades carry >= 10 SOL of net buys,
-//     whose price rose >= 10% over that window, and that drew >= 55
-//     distinct buyers in the window. The buyer count is the sharpest
-//     discriminator in the data: the dev window's 10 biggest runners drew
-//     51-71 distinct buyers in their first 100 trades (median coin: 43),
-//     and the >= 55-buyer filter lifts the win rate from 0.13 (ignition
-//     alone) to ~0.30 while cutting the coin count to ~108 per 24 h —
-//     still ~27 per 6 h window, above the 20-coin guardrail, with the
-//     paced probes as backstop. The ignition (first buy >= 5 SOL +
-//     confirming buy) was measured and left OFF: it adds coins but loses
-//     money on this window.
-//   - The pyramid is modest and frequent: first stake 0.15 SOL, adds of up
-//     to 0.20 SOL each time the price steps up 5% from the last buy while
-//     the position is at or above cost and inflow is still coming in, up
-//     to 0.45 SOL at cost per coin. Adds only go into coins that keep
-//     rising, so losers stay at the small initial stake and winners get
-//     size exactly when they are working. Exits are impatient on purpose:
-//     half the position at +10% over cost, the rest at +30%, a -15% stop,
-//     a trailing stop once the peak passes +50%, and a 300-slot time exit
-//     — the median coin is back to 0.69x 500 slots after entry, so sitting
-//     still is how money dies here.
+//   - Default here: ride the pump with a pyramid and a trailing stop,
+//     and wait for a completion. The leaderboard is full of it —
+//     "Breakwater | Hold the high-water mark", "GENTLE PYRAMID RIDER V3",
+//     "Dip-and-completion pyramiding paper sprint bot". The wide version
+//     of that idea, measured on this window (0.3 SOL adds, -40% stop,
+//     5,000-slot hold), lost 9.9 SOL with a 99.5% drawdown: the adds
+//     kept feeding coins that were already dumping. Every completed coin
+//     does close at 14.70x its creation price (the curve completes at
+//     85 SOL of real reserves), but most complete within 7 trades of
+//     creation — nobody can trade those — and the few that grind there
+//     over hundreds of slots pull back 20-61% from their running peak
+//     on the way. This bot keeps the pyramid and drops the waiting:
+//     small adds, quick staged exits, 300 slots and out.
+//   - The entry is sustained inflow with a crowd still arriving: a coin
+//     whose last 100 trades carry >= 10 SOL of net buys, whose price rose
+//     >= 10% over that window, that drew >= 55 distinct buyers in the
+//     window, and where >= 15 of those buyers showed up in the last 25
+//     trades. The 10 biggest runners in the dev window drew 51-71
+//     distinct buyers in their first 100 trades; the median coin drew 43.
+//     The 55-buyer filter lifts the win rate from 0.13 (ignition alone)
+//     to ~0.30, and the 15-fresh-buyers check is the champion's beat:
+//     a crowd that already left is just a number on a chart. The
+//     ignition (first buy >= 5 SOL + confirming buy) stays OFF — it adds
+//     coins and loses money on this window.
+//   - The pyramid is modest and frequent: first stake 0.15 SOL, adds of
+//     up to 0.20 SOL each time the price steps up 5% from the last buy
+//     while the position is at or above cost and inflow is still coming
+//     in, up to 0.45 SOL at cost per coin. Exits: half the position at
+//     +10% over cost, the rest at +30%, a -15% stop, a trailing stop once
+//     the peak passes +50%, and a 300-slot time exit. The median coin
+//     sits at 0.69x 500 slots after entry, so the bot takes the first
+//     10% and leaves.
+//   - Who loses if this is right: the buyers who arrive after the 55.
+//     The bot sells its first half at +10% into their buying. What
+//     breaks it: 55 wallets on one keyboard. If one operator splits
+//     into 55 wallets, the crowd is a costume and the bot buys his exit.
+//     Picture it in two seconds: fifty-five strangers through one door
+//     in a hundred trades, and the bot already in the doorway, selling
+//     doormats.
 //   - Fees set the floor. A round trip pays ~1.25% curve fees per side plus
 //     0.000105 SOL of transaction fees, so a 0.05 SOL stake needs roughly
 //     +3% just to break even; stakes below 0.01 SOL cannot count toward the
@@ -94,6 +98,8 @@ export interface Params {
   susNearHigh: number;
   /** Sustained inflow: distinct buying wallets in the window (0 = off). */
   susMinBuyers: number;
+  /** Sustained inflow: distinct buying wallets in the recent slice (0 = off). */
+  susMinFreshBuyers: number;
   /** Sustained inflow: trades in the recent slice of the window. */
   susRecentTrades: number;
   /** Sustained inflow: net buy SOL over the recent slice (flow still coming in). */
@@ -119,6 +125,8 @@ export interface Params {
   addNetSol: number;
   /** Pyramid: trades in the recent slice checked for addNetSol. */
   addNetTrades: number;
+  /** Pyramid: add only while real SOL reserves grew this much since the last buy (0 = off). */
+  addMinRqGrowth: number;
   /** Pyramid: most SOL at cost in one position (adds stop here). */
   maxPositionSol: number;
   /** Sell half the position once its value reaches cost * (1 + tp1). 0 = off. */
@@ -153,8 +161,9 @@ export interface Params {
 
 // Defaults: chosen from the dev-window analysis above, then tuned with the
 // kit's local simulator (see STRATEGY.md for the sweep journal). The headline
-// numbers on the dev window: +1.50 SOL net, 183 trips, 108 coins, max
-// drawdown 8.4%, 0 rejected orders.
+// numbers on the dev window: +1.57 SOL net in the local simulator, 185 trips,
+// 105 coins, max drawdown 6.6%, 0 rejected orders; the kit's own grade-local
+// gives +2.02 SOL on the same commit.
 export const DEFAULT_PARAMS: Params = {
   ignitionOn: 0,
   sustainedOn: 1,
@@ -171,6 +180,7 @@ export const DEFAULT_PARAMS: Params = {
   susRecentTrades: 25,
   susRecentNet: 1,
   susMinBuyers: 55,
+  susMinFreshBuyers: 15,
   susMinRqSol: 2,
   minRqSol: 1,
   maxRqSol: 80,
@@ -182,6 +192,7 @@ export const DEFAULT_PARAMS: Params = {
   addIfUp: 0,
   addNetSol: 0,
   addNetTrades: 25,
+  addMinRqGrowth: 0,
   maxPositionSol: 0.45,
   tp1: 0.1,
   tp2: 0.3,
@@ -254,6 +265,8 @@ interface Held {
   filled: boolean;
   /** Do not attempt another sell before this slot (after a rejected sell). */
   nextRetry: number;
+  /** Real SOL reserves when the last buy was decided (the reserve-growth add checks against this). */
+  lastAddRq: number;
   /** Marginal price when the last buy was decided (the pyramid steps up from here). */
   lastAddPrice: number;
 }
@@ -361,16 +374,21 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
     const startPrice = w[0]!.price;
     const recentFrom = w.length - p.susRecentTrades;
     const buyers = new Set<string>();
+    const freshBuyers = new Set<string>();
     for (let i = 0; i < w.length; i++) {
       const tr = w[i]!;
       net += tr.buy ? tr.sol : -tr.sol;
       if (tr.price > high) high = tr.price;
       if (i >= recentFrom) recentNet += tr.buy ? tr.sol : -tr.sol;
-      if (tr.buy) buyers.add(tr.user);
+      if (tr.buy) {
+        buyers.add(tr.user);
+        if (i >= recentFrom) freshBuyers.add(tr.user);
+      }
     }
     if (net < p.susMinNet) return false;
     if (recentNet < p.susRecentNet) return false;
     if (p.susMinBuyers > 0 && buyers.size < p.susMinBuyers) return false;
+    if (p.susMinFreshBuyers > 0 && freshBuyers.size < p.susMinFreshBuyers) return false;
     if (startPrice <= 0 || price < startPrice * (1 + p.susMinUp)) return false;
     if (price < high * p.susNearHigh) return false;
     return true;
@@ -536,7 +554,7 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
         orders.push({ side: 'buy', mint, quote_lamports: lamports, max_slippage_bps: p.buySlipBps });
         free -= amount + tx;
         exposure += amount;
-        held.set(mint, { opened: now, peakValue: 0, soldHalf: false, invested: amount, exiting: false, filled: false, nextRetry: -1, lastAddPrice: price });
+        held.set(mint, { opened: now, peakValue: 0, soldHalf: false, invested: amount, exiting: false, filled: false, nextRetry: -1, lastAddPrice: price, lastAddRq: rqSol });
         t.entries++;
         slotsLeft--;
         mainLeft--;
@@ -556,6 +574,8 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
         if (cost <= 0 || cost >= p.maxPositionSol) continue;
         const price = Number(curve.virtual_quote_reserves) / Number(curve.virtual_token_reserves);
         if (price < h.lastAddPrice * (1 + p.addStep)) continue;
+        const rqSol = Number(curve.real_quote_reserves) / LAMPORTS;
+        if (p.addMinRqGrowth > 0 && rqSol < h.lastAddRq * (1 + p.addMinRqGrowth)) continue;
         const value = sellValue(state, batch, mint, pos.token_amount);
         if (value < cost * (1 + p.addIfUp)) continue;
         const t = tapes.get(mint);
@@ -578,6 +598,7 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
         exposure += amount;
         h.invested += amount;
         h.lastAddPrice = price;
+        h.lastAddRq = rqSol;
       }
 
       // Guardrail pacing: open a probe when fills or coins lag the pace.
